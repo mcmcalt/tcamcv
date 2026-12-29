@@ -1,1 +1,14 @@
 __pycache__
+
+# Saved traffic camera segments
+saved_segments/
+
+# Ultralytics default output directory
+runs/
+
+# Other Ultralytics output files
+/output_*.mp4
+*.mp4
+
+# Ultralytics pre-trained models
+/yolo*.pt
