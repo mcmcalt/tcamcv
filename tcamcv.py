@@ -271,6 +271,61 @@ class BlankItegrator[S](IntegratorBase[None, S, S]):
         super().__init__(wrapped_reducer, None, *args, **kwargs)
 
 
+def get_relative_blur(
+    frame: Frame,
+    innerblur: int,
+    outerblur: int,
+    fine_coeff: float,
+    coarse_coeff: float,
+    bias: int,
+):
+    fine_blur = blur(frame, innerblur)
+    # Would it be more efficient to apply additional blur to fine_blur?
+    coarse_blur = blur(frame, outerblur)
+
+    return cv2.addWeighted(fine_blur, fine_coeff, coarse_blur, coarse_coeff, bias)
+
+
+def apply_threshold(
+    frame: Frame,
+    threshold: int | float,
+    invert: bool = False,
+    replacement: int | float = 255,
+):
+    _, mask = cv2.threshold(
+        frame,
+        threshold,
+        replacement,
+        cv2.THRESH_BINARY_INV if invert else cv2.THRESH_BINARY,
+    )
+    return mask
+
+
+def get_surplus(
+    frame: Frame,
+    threshold: int | float,
+    shift: int | float = 0,
+    replacement: int | float = 0,
+):
+    """Generate a mask that blanks any values below threshold, but preserves
+    above it."""
+    clipped = np.clip(frame, threshold)
+
+    if replacement != 0:
+        clipped[clipped == threshold] = replacement
+        
+    if shift != 0:
+        clipped += shift
+
+
+class ThresholdMaskGenerator:
+    def __init__(self):
+        pass
+
+    def next(self, frame: Frame):
+        pass
+
+
 class MaskGenerator:
     def __init__(
         self,
@@ -306,22 +361,17 @@ class MaskGenerator:
         self.blur_blender = BlankItegrator[Frame](blend2, beta)
         self.mask_blender = BlankItegrator[Frame](blend2, mask_blend_factor)
 
-    def _get_fine_blur(self, frame: Frame):
-        return blur(frame, self.innerblur)
-
-    def _get_coarse_blur(self, frame: Frame):
-        return blur(frame, self.outerblur)
-
     def next(self, frame: Frame) -> Frame:
         this_diff = self.differ.next(frame)
         this_blend = self.diff_blender.next(this_diff)
 
-        fine_blur = self._get_fine_blur(this_blend)
-        # Would it be more efficient to apply additional blur to fine_blur?
-        coarse_blur = self._get_coarse_blur(this_blend)
-
-        this_blur_delta = cv2.addWeighted(
-            fine_blur, self.fine_coeff, coarse_blur, self.coarse_coeff, self.bias
+        this_blur_delta = get_relative_blur(
+            this_blend,
+            self.innerblur,
+            self.outerblur,
+            self.fine_coeff,
+            self.coarse_coeff,
+            self.bias,
         )
 
         blended_blur = self.blur_blender.next(this_blur_delta)
@@ -329,13 +379,12 @@ class MaskGenerator:
         # Create mask with full-scale values where the image should have a mask
         # (blocked out or diminished).
         # Maybe apply a sigmoid function instead of a binary threshold?
-        _, mask = cv2.threshold(
-            blended_blur, self.threshold, 255, cv2.THRESH_BINARY
-        )  # cv2.THRESH_BINARY_INV)
+        mask = apply_threshold(blended_blur, self.threshold)
 
         blended_mask = self.mask_blender.next(mask)
         blurred_mask = blur(blended_mask, self.mask_blur_radius)
 
+        # return blended_blur * blurred_mask
         return blurred_mask
 
 
