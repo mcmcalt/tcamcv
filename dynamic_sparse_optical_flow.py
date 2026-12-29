@@ -18,12 +18,7 @@ def run(
 
     cap = source
 
-    feature_params = dict(
-        maxCorners=100,
-        qualityLevel=0.1,
-        minDistance=7,
-        blockSize=7
-    )
+    feature_params = dict(maxCorners=100, qualityLevel=0.1, minDistance=7, blockSize=7)
 
     lk_params = dict(
         winSize=(15, 15),
