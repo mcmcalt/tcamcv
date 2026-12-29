@@ -4,63 +4,18 @@ from collections import deque
 from itertools import islice
 
 import cv2
-from cv2 import VideoCapture
 import numpy as np
-from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator, Optional, Protocol
+from typing import Any, Callable, Iterator, Optional, Protocol
 
-# A video frame.
-Frame = np.ndarray
-
-# A (presumed) source of video frames.
-FrameSource = VideoCapture | Iterable[Frame] | Path | str
+from sourcing import Frame, FrameSource, iterframes
 
 # NOTE: If the module is reloaded, cv2.destroyAllWindows is needed before
 # showing new frames.
 
 
-class Playlist:
-    """A list of video files."""
-
-    def __init__(self, files: Iterable[str | Path]):
-        self.files = [Path(file) for file in files]
-
-    def __iter__(self):
-        for file in self.files:
-            vc = cv2.VideoCapture(file)
-            yield from iterframes(vc)
-
-    @classmethod
-    def rglob(cls, base: Path | str, pattern: str = "*"):
-        return cls(Path(base).rglob(pattern))
-
-
 def show_frame(frame, wait=1, title="Frame"):
     cv2.imshow(title if title else "Frame", frame)
     return cv2.waitKey(wait if wait is not None else 1)
-
-
-def itervc(vc: VideoCapture, ms: Optional[int] = None) -> Iterator[Frame]:
-    if ms is not None:
-        vc.set(cv2.CAP_PROP_POS_MSEC, ms)
-
-    while True:
-        status, frame = vc.read()
-        if status:
-            yield frame
-        else:
-            return
-
-
-def iterframes(source: FrameSource, start: Optional[int] = None) -> Iterator[Frame]:
-    if isinstance(source, (str | Path)):
-        # FIXME: Handle bad path appropriately.
-        source = cv2.VideoCapture(source)
-
-    if isinstance(source, VideoCapture):
-        return itervc(source, start)
-    else:
-        return iter(source)
 
 
 def iter_gray_frames(source: FrameSource, conversion=cv2.COLOR_BGR2GRAY):
@@ -313,7 +268,7 @@ def get_surplus(
 
     if replacement != 0:
         clipped[clipped == threshold] = replacement
-        
+
     if shift != 0:
         clipped += shift
 
