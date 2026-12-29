@@ -1,105 +1,123 @@
 import cv2
 import numpy as np
-
-# 1. Load video or webcam
-cap = cv2.VideoCapture('saved_segments/media_w476705301_584.ts')
-
-feature_params = dict(
-    maxCorners=100,
-    qualityLevel=0.1,
-    minDistance=7,
-    blockSize=7
-)
-
-lk_params = dict(
-    winSize=(15, 15),
-    maxLevel=2,
-    criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 10, 0.03)
-)
+from typing import Optional
 
 # Refresh & trail settings
 DETECT_INTERVAL = 15  # Find new corners every 15 frames
-MAX_TRAIL_LEN = 20    # Cull old trail points older than 20 frames (keeps screen clean)
+MAX_TRAIL_LEN = 20  # Cull old trail points older than 20 frames (keeps screen clean)
 
-# Read the first frame
-ret, old_frame = cap.read()
-old_gray = cv2.cvtColor(old_frame, cv2.COLOR_BGR2GRAY)
 
-# Static Region of Interest (ROI) Mask (255 = allowed, 0 = ignored)
-base_roi_mask = np.ones_like(old_gray) * 255
-x1, y1, x2, y2 = 40, 15, 325, 135
-cv2.rectangle(base_roi_mask, (x1, y1), (x2, y2), 0, -1)
+def run(
+    source, detect_interval: Optional[int] = None, max_trail_len: Optional[int] = None
+):
+    if detect_interval is None:
+        detect_interval = DETECT_INTERVAL
 
-# Each track is stored as a list of (x, y) tuples: [[(x0, y0), (x1, y1), ...], ...]
-tracks = []
-frame_idx = 0
+    if max_trail_len is None:
+        max_trail_len = MAX_TRAIL_LEN
 
-while True:
-    ret, frame = cap.read()
-    if not ret:
-        break
+    cap = source
 
-    frame_gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    vis = frame.copy()
+    feature_params = dict(
+        maxCorners=100,
+        qualityLevel=0.1,
+        minDistance=7,
+        blockSize=7
+    )
 
-    # 2. Track existing points if we have any
-    if len(tracks) > 0:
-        # Get the most recent (x, y) point from each track
-        p0 = np.float32([tr[-1] for tr in tracks]).reshape(-1, 1, 2)
+    lk_params = dict(
+        winSize=(15, 15),
+        maxLevel=2,
+        criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 10, 0.03),
+    )
 
-        # Forward-backward optical flow check (optional but great for culling bad tracks)
-        p1, _st, _err = cv2.calcOpticalFlowPyrLK(old_gray, frame_gray, p0, None, **lk_params)
-        p0r, _st, _err = cv2.calcOpticalFlowPyrLK(frame_gray, old_gray, p1, None, **lk_params)
-        
-        # Calculate distance between original point and back-tracked point
-        d = abs(p0 - p0r).reshape(-1, 2).max(-1)
-        good = d < 1.0  # Keep only points with < 1 pixel drift error
+    # Read the first frame
+    ret, old_frame = cap.read()
+    old_gray = cv2.cvtColor(old_frame, cv2.COLOR_BGR2GRAY)
 
-        new_tracks = []
-        for tr, (x, y), good_flag in zip(tracks, p1.reshape(-1, 2), good):
-            if not good_flag:
-                continue
-            
-            # Cull point if it drifts into the excluded rectangle
-            if x1 <= x <= x2 and y1 <= y <= y2:
-                continue
+    # Static Region of Interest (ROI) Mask (255 = allowed, 0 = ignored)
+    base_roi_mask = np.ones_like(old_gray) * 255
+    x1, y1, x2, y2 = 40, 15, 325, 135
+    cv2.rectangle(base_roi_mask, (x1, y1), (x2, y2), 0, -1)
 
-            tr.append((x, y))
-            
-            # Cull old history from the tail of the track
-            if len(tr) > MAX_TRAIL_LEN:
-                del tr[0]
-                
-            new_tracks.append(tr)
-            cv2.circle(vis, (int(x), int(y)), 3, (0, 255, 0), -1)
+    # Each track is stored as a list of (x, y) tuples: [[(x0, y0), (x1, y1), ...], ...]
+    tracks = []
+    frame_idx = 0
 
-        tracks = new_tracks
-        # Draw all active trails cleanly on the current frame
-        cv2.polylines(vis, [np.int32(tr) for tr in tracks], False, (0, 255, 0), 1)
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
 
-    # 3. Periodically detect new corners to replenish culled ones
-    if frame_idx % DETECT_INTERVAL == 0:
-        # Start with our static exclusion mask
-        dynamic_mask = base_roi_mask.copy()
+        frame_gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        vis = frame.copy()
 
-        # Also mask out circles around currently tracked points so we don't duplicate them
-        for x, y in [np.int32(tr[-1]) for tr in tracks]:
-            cv2.circle(dynamic_mask, (x, y), 7, 0, -1)
+        # 2. Track existing points if we have any
+        if len(tracks) > 0:
+            # Get the most recent (x, y) point from each track
+            p0 = np.float32([tr[-1] for tr in tracks]).reshape(-1, 1, 2)
 
-        p = cv2.goodFeaturesToTrack(frame_gray, mask=dynamic_mask, **feature_params)
-        if p is not None:
-            for x, y in np.float32(p).reshape(-1, 2):
-                tracks.append([(x, y)])
+            # Forward-backward optical flow check (optional but great for culling bad tracks)
+            p1, _st, _err = cv2.calcOpticalFlowPyrLK(
+                old_gray, frame_gray, p0, None, **lk_params
+            )
+            p0r, _st, _err = cv2.calcOpticalFlowPyrLK(
+                frame_gray, old_gray, p1, None, **lk_params
+            )
 
-    # Draw the static excluded zone outline
-    cv2.rectangle(vis, (x1, y1), (x2, y2), (0, 0, 255), 2)
-    cv2.imshow('Sparse Optical Flow (Periodic Refresh)', vis)
+            # Calculate distance between original point and back-tracked point
+            d = abs(p0 - p0r).reshape(-1, 2).max(-1)
+            good = d < 1.0  # Keep only points with < 1 pixel drift error
 
-    frame_idx += 1
-    old_gray = frame_gray.copy()
+            new_tracks = []
+            for tr, (x, y), good_flag in zip(tracks, p1.reshape(-1, 2), good):
+                if not good_flag:
+                    continue
 
-    if cv2.waitKey(30) & 0xFF == 27:
-        break
+                # Cull point if it drifts into the excluded rectangle
+                if x1 <= x <= x2 and y1 <= y <= y2:
+                    continue
 
-cap.release()
-cv2.destroyAllWindows()
+                tr.append((x, y))
+
+                # Cull old history from the tail of the track
+                if len(tr) > max_trail_len:
+                    del tr[0]
+
+                new_tracks.append(tr)
+                cv2.circle(vis, (int(x), int(y)), 3, (0, 255, 0), -1)
+
+            tracks = new_tracks
+            # Draw all active trails cleanly on the current frame
+            cv2.polylines(vis, [np.int32(tr) for tr in tracks], False, (0, 255, 0), 1)
+
+        # 3. Periodically detect new corners to replenish culled ones
+        if frame_idx % detect_interval == 0:
+            # Start with our static exclusion mask
+            dynamic_mask = base_roi_mask.copy()
+
+            # Also mask out circles around currently tracked points so we don't duplicate them
+            for x, y in [np.int32(tr[-1]) for tr in tracks]:
+                cv2.circle(dynamic_mask, (x, y), 7, 0, -1)
+
+            p = cv2.goodFeaturesToTrack(frame_gray, mask=dynamic_mask, **feature_params)
+            if p is not None:
+                for x, y in np.float32(p).reshape(-1, 2):
+                    tracks.append([(x, y)])
+
+        # Draw the static excluded zone outline
+        cv2.rectangle(vis, (x1, y1), (x2, y2), (0, 0, 255), 2)
+        cv2.imshow("Sparse Optical Flow (Periodic Refresh)", vis)
+
+        frame_idx += 1
+        old_gray = frame_gray.copy()
+
+        if cv2.waitKey(30) & 0xFF == 27:
+            break
+
+    cap.release()
+    cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+    run(cv2.VideoCapture("saved_segments/media_w476705301_584.ts"))

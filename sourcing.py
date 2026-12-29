@@ -14,7 +14,7 @@ FrameSource = VideoCapture | Iterable[Frame] | Path | str
 
 
 class Reader:
-    """A Playlist frame reader approximating OpenCV's VideoCapture.read() method."""
+    """A Playlist frame reader providing a minimal approximation of OpenCV's VideoCapture."""
 
     iterator: Iterator[Frame]
 
@@ -27,6 +27,9 @@ class Reader:
         except StopIteration:
             return False, None
 
+    def release(self):
+        pass
+
 
 class Playlist:
     """A list of video files."""
@@ -36,11 +39,15 @@ class Playlist:
 
     def __iter__(self):
         for file in self.files:
-            vc = cv2.VideoCapture(file)
-            yield from iterframes(vc)
+            vc = None
+            try:
+                vc = cv2.VideoCapture(file)
+                yield from iterframes(vc)
+            finally:
+                if vc:
+                    vc.release()
 
-    """Iterate frames using the same return signature as OpenCV VideoCapture.read()."""
-
+    # Iterate frames using the same return signature as OpenCV VideoCapture.read().
     def reader(self):
         return Reader(self)
 
